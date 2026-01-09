@@ -1,3 +1,5 @@
+# app/agent/base.py
+
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from typing import List, Optional
@@ -114,17 +116,7 @@ class BaseAgent(BaseModel, ABC):
         self.memory.add_message(message_map[role](content, **kwargs))
 
     async def run(self, request: Optional[str] = None) -> str:
-        """Execute the agent's main loop asynchronously.
-
-        Args:
-            request: Optional initial user request to process.
-
-        Returns:
-            A string summarizing the execution results.
-
-        Raises:
-            RuntimeError: If the agent is not in IDLE state at start.
-        """
+        """Execute the agent's main loop asynchronously with repetition safety."""
         if self.state != AgentState.IDLE:
             raise RuntimeError(f"Cannot run agent from state: {self.state}")
 
@@ -140,16 +132,24 @@ class BaseAgent(BaseModel, ABC):
                 logger.info(f"Executing step {self.current_step}/{self.max_steps}")
                 step_result = await self.step()
 
-                # Check for stuck state
+                # --- ส่วนที่แก้ไข: ตรวจสอบอาการติดลูปและสั่งหยุดทันที ---
                 if self.is_stuck():
                     self.handle_stuck_state()
+                    # บังคับเปลี่ยนสถานะเป็น FINISHED เพื่อให้ออกจากลูป while ทันที
+                    self.state = AgentState.FINISHED
+                    results.append(f"Step {self.current_step}: {step_result}")
+                    results.append(f"⚠️ Terminated early: Detected repetitive responses to prevent Token Burn.")
+                    logger.error("🚫 Agent execution halted due to detected stuck loop.")
+                    break
+                # --------------------------------------------------
 
                 results.append(f"Step {self.current_step}: {step_result}")
 
-            if self.current_step >= self.max_steps:
+            if self.current_step >= self.max_steps and self.state != AgentState.FINISHED:
                 self.current_step = 0
                 self.state = AgentState.IDLE
                 results.append(f"Terminated: Reached max steps ({self.max_steps})")
+
         await SANDBOX_CLIENT.cleanup()
         return "\n".join(results) if results else "No steps executed"
 

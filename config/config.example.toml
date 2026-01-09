@@ -1,59 +1,29 @@
-# Global LLM configuration
+# =========================================
+# การตั้งค่า LLM สำหรับข้อความ (Text)
+# =========================================
+
 [llm]
-model = "claude-3-7-sonnet-20250219"       # The LLM model to use
-base_url = "https://api.anthropic.com/v1/" # API endpoint URL
-api_key = "YOUR_API_KEY"                   # Your API key
-max_tokens = 8192                          # Maximum number of tokens in the response
-temperature = 0.0                          # Controls randomness
+model = "openai/gpt-4o-mini"                 # โมเดลหลักที่ใช้ตอบข้อความ
+base_url = "https://openrouter.ai/api/v1"    # จุดเชื่อมต่อไปยัง OpenRouter
+api_key = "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"
+max_tokens = 4096                            # จำนวน token สูงสุดต่อคำตอบ
+temperature = 0.0                            # 0.0 = เน้นความถูกต้อง / 1.0 = สร้างสรรค์มากขึ้น
 
-# [llm] # Amazon Bedrock
-# api_type = "aws"                                       # Required
-# model = "us.anthropic.claude-3-7-sonnet-20250219-v1:0" # Bedrock supported modelID
-# base_url = "bedrock-runtime.us-west-2.amazonaws.com"   # Not used now
-# max_tokens = 8192
-# temperature = 1.0
-# api_key = "bear"                                       # Required but not used for Bedrock
+# =========================================
+# การตั้งค่า LLM สำหรับภาพ (Vision)
+# =========================================
 
-# [llm] #AZURE OPENAI:
-# api_type= 'azure'
-# model = "YOUR_MODEL_NAME" #"gpt-4o-mini"
-# base_url = "{YOUR_AZURE_ENDPOINT.rstrip('/')}/openai/deployments/{AZURE_DEPLOYMENT_ID}"
-# api_key = "AZURE API KEY"
-# max_tokens = 8096
-# temperature = 0.0
-# api_version="AZURE API VERSION" #"2024-08-01-preview"
-
-# [llm] #OLLAMA:
-# api_type = 'ollama'
-# model = "llama3.2"
-# base_url = "http://localhost:11434/v1"
-# api_key = "ollama"
-# max_tokens = 4096
-# temperature = 0.0
-
-# [llm] #Jiekou.AI:
-# api_type = 'jiekou'
-# model = "claude-sonnet-4-5-20250929"                               # The LLM model to use
-# base_url = "https://api.jiekou.ai/openai"                          # API endpoint URL
-# api_key = "your Jiekou.AI api key"                                 # Your API key
-# max_tokens = 64000                                                 # Maximum number of tokens in the response
-# temperature = 0.0                                                  # Controls randomness
-
-# Optional configuration for specific LLM models
 [llm.vision]
-model = "claude-3-7-sonnet-20250219"       # The vision model to use
-base_url = "https://api.anthropic.com/v1/" # API endpoint URL for vision model
-api_key = "YOUR_API_KEY"                   # Your API key for vision model
-max_tokens = 8192                          # Maximum number of tokens in the response
-temperature = 0.0                          # Controls randomness for vision model
+model = "openai/gpt-4o-mini"                 # โมเดลสำหรับงานที่มีภาพ
+base_url = "https://openrouter.ai/api/v1"
+api_key = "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"
+max_tokens = 4096
+temperature = 0.0
 
-# [llm.vision] #OLLAMA VISION:
-# api_type = 'ollama'
-# model = "llama3.2-vision"
-# base_url = "http://localhost:11434/v1"
-# api_key = "ollama"
-# max_tokens = 4096
-# temperature = 0.0
+
+# =========================================
+# การตั้งค่า Browser (ตัวเลือกเสริม)
+# =========================================
 
 # Optional configuration for specific browser configuration
 # [browser]
@@ -77,6 +47,10 @@ temperature = 0.0                          # Controls randomness for vision mode
 # username = "proxy-username"
 # password = "proxy-password"
 
+# =========================================
+# การตั้งค่า Search (ตัวเลือกเสริม)
+# =========================================
+
 # Optional configuration, Search settings.
 # [search]
 # Search engine for agent to use. Default is "Google", can be set to "Baidu" or "DuckDuckGo" or "Bing".
@@ -92,6 +66,9 @@ temperature = 0.0                          # Controls randomness for vision mode
 # Country code for search results. Options: "us" (United States), "cn" (China), etc.
 #country = "us"
 
+# =========================================
+# Sandbox (ตัวเลือกเสริม)
+# =========================================
 
 ## Sandbox configuration
 #[sandbox]
@@ -103,11 +80,19 @@ temperature = 0.0                          # Controls randomness for vision mode
 #timeout = 300
 #network_enabled = true
 
+# =========================================
+# MCP (Model Context Protocol)
+# =========================================
+
 # MCP (Model Context Protocol) configuration
 [mcp]
 server_reference = "app.mcp.server" # default server module reference
 
+# =========================================
+# Runflow / Agent เสริม (ตัวเลือกเสริม)
+# =========================================
+
 # Optional Runflow configuration
 # Your can add additional agents into run-flow workflow to solve different-type tasks.
 [runflow]
-use_data_analysis_agent = false     # The Data Analysi Agent to solve various data analysis tasks
+use_data_analysis_agent = false     # เปิด true ถ้าต้องการ Agent สำหรับงานวิเคราะห์ข้อมูล

@@ -1,5 +1,6 @@
-from typing import Dict, List, Optional
+# app/agent/manus.py
 
+from typing import Dict, List, Optional
 from pydantic import Field, model_validator
 
 from app.agent.browser import BrowserContextHelper
@@ -7,12 +8,14 @@ from app.agent.toolcall import ToolCallAgent
 from app.config import config
 from app.logger import logger
 from app.prompt.manus import NEXT_STEP_PROMPT, SYSTEM_PROMPT
+from app.schema import AgentState, Message
 from app.tool import Terminate, ToolCollection
 from app.tool.ask_human import AskHuman
 from app.tool.browser_use_tool import BrowserUseTool
 from app.tool.mcp import MCPClients, MCPClientTool
 from app.tool.python_execute import PythonExecute
 from app.tool.str_replace_editor import StrReplaceEditor
+
 
 
 class Manus(ToolCallAgent):
@@ -27,10 +30,8 @@ class Manus(ToolCallAgent):
     max_observe: int = 10000
     max_steps: int = 20
 
-    # MCP clients for remote tool access
     mcp_clients: MCPClients = Field(default_factory=MCPClients)
 
-    # Add general-purpose tools to the tool collection
     available_tools: ToolCollection = Field(
         default_factory=lambda: ToolCollection(
             PythonExecute(),
@@ -38,17 +39,16 @@ class Manus(ToolCallAgent):
             StrReplaceEditor(),
             AskHuman(),
             Terminate(),
+
         )
     )
 
     special_tool_names: list[str] = Field(default_factory=lambda: [Terminate().name])
     browser_context_helper: Optional[BrowserContextHelper] = None
 
-    # Track connected MCP servers
-    connected_servers: Dict[str, str] = Field(
-        default_factory=dict
-    )  # server_id -> url/command
+    connected_servers: Dict[str, str] = Field(default_factory=dict)
     _initialized: bool = False
+
 
     @model_validator(mode="after")
     def initialize_helper(self) -> "Manus":
@@ -68,23 +68,17 @@ class Manus(ToolCallAgent):
         """Initialize connections to configured MCP servers."""
         for server_id, server_config in config.mcp_config.servers.items():
             try:
-                if server_config.type == "sse":
-                    if server_config.url:
-                        await self.connect_mcp_server(server_config.url, server_id)
-                        logger.info(
-                            f"Connected to MCP server {server_id} at {server_config.url}"
-                        )
-                elif server_config.type == "stdio":
-                    if server_config.command:
-                        await self.connect_mcp_server(
-                            server_config.command,
-                            server_id,
-                            use_stdio=True,
-                            stdio_args=server_config.args,
-                        )
-                        logger.info(
-                            f"Connected to MCP server {server_id} using command {server_config.command}"
-                        )
+                if server_config.type == "sse" and server_config.url:
+                    await self.connect_mcp_server(server_config.url, server_id)
+                    logger.info(f"Connected to MCP server {server_id} at {server_config.url}")
+                elif server_config.type == "stdio" and server_config.command:
+                    await self.connect_mcp_server(
+                        server_config.command,
+                        server_id,
+                        use_stdio=True,
+                        stdio_args=server_config.args,
+                    )
+                    logger.info(f"Connected to MCP server {server_id} using command {server_config.command}")
             except Exception as e:
                 logger.error(f"Failed to connect to MCP server {server_id}: {e}")
 
@@ -97,18 +91,12 @@ class Manus(ToolCallAgent):
     ) -> None:
         """Connect to an MCP server and add its tools."""
         if use_stdio:
-            await self.mcp_clients.connect_stdio(
-                server_url, stdio_args or [], server_id
-            )
-            self.connected_servers[server_id or server_url] = server_url
+            await self.mcp_clients.connect_stdio(server_url, stdio_args or [], server_id)
         else:
             await self.mcp_clients.connect_sse(server_url, server_id)
-            self.connected_servers[server_id or server_url] = server_url
 
-        # Update available tools with only the new tools from this server
-        new_tools = [
-            tool for tool in self.mcp_clients.tools if tool.server_id == server_id
-        ]
+        self.connected_servers[server_id or server_url] = server_url
+        new_tools = [tool for tool in self.mcp_clients.tools if tool.server_id == server_id]
         self.available_tools.add_tools(*new_tools)
 
     async def disconnect_mcp_server(self, server_id: str = "") -> None:
@@ -119,26 +107,36 @@ class Manus(ToolCallAgent):
         else:
             self.connected_servers.clear()
 
-        # Rebuild available tools without the disconnected server's tools
-        base_tools = [
-            tool
-            for tool in self.available_tools.tools
-            if not isinstance(tool, MCPClientTool)
-        ]
+        base_tools = [t for t in self.available_tools.tools if not isinstance(t, MCPClientTool)]
         self.available_tools = ToolCollection(*base_tools)
         self.available_tools.add_tools(*self.mcp_clients.tools)
 
     async def cleanup(self):
-        """Clean up Manus agent resources."""
+        """Clean up Manus agent resources and ensure all connections are closed."""
+        logger.info(f"🧹 Starting cleanup for agent '{self.name}'...")
         if self.browser_context_helper:
             await self.browser_context_helper.cleanup_browser()
-        # Disconnect from all MCP servers only if we were initialized
+
         if self._initialized:
             await self.disconnect_mcp_server()
             self._initialized = False
+        logger.info(f"✨ Cleanup complete. All resources for '{self.name}' released.")
 
     async def think(self) -> bool:
-        """Process current state and decide next actions with appropriate context."""
+        """Process state and decide next actions with loop prevention."""
+
+        # --- 1. ตรวจสอบว่างานเสร็จสิ้นหรือผิดพลาดไปแล้วหรือไม่ ---
+        if self.state in [AgentState.FINISHED, AgentState.ERROR]:
+            return False
+
+        # --- 2. ระบบดักจับลูปการตอบซ้ำ (Repetition Guard) ---
+        if self.is_stuck():
+            self.handle_stuck_state()
+            self.state = AgentState.FINISHED
+            logger.warning(f"🚫 {self.name} detected a stuck loop. Terminating interaction to save resources.")
+            return False
+        # --------------------------------------------------
+
         if not self._initialized:
             await self.initialize_mcp_servers()
             self._initialized = True
@@ -153,13 +151,11 @@ class Manus(ToolCallAgent):
         )
 
         if browser_in_use:
-            self.next_step_prompt = (
-                await self.browser_context_helper.format_next_step_prompt()
-            )
+            self.next_step_prompt = await self.browser_context_helper.format_next_step_prompt()
 
+        # เรียกใช้ logic การคิดของ ToolCallAgent
         result = await super().think()
 
-        # Restore original prompt
+        # คืนค่า prompt เดิม
         self.next_step_prompt = original_prompt
-
         return result

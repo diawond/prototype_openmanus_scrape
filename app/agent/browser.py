@@ -1,3 +1,5 @@
+# app/agent/browser.py
+
 import json
 from typing import TYPE_CHECKING, Optional
 
@@ -6,15 +8,12 @@ from pydantic import Field, model_validator
 from app.agent.toolcall import ToolCallAgent
 from app.logger import logger
 from app.prompt.browser import NEXT_STEP_PROMPT, SYSTEM_PROMPT
-from app.schema import Message, ToolChoice
+from app.schema import Message, ToolChoice, AgentState
 from app.tool import BrowserUseTool, Terminate, ToolCollection
 from app.tool.sandbox.sb_browser_tool import SandboxBrowserTool
 
-
-# Avoid circular import if BrowserAgent needs BrowserContextHelper
 if TYPE_CHECKING:
-    from app.agent.base import BaseAgent  # Or wherever memory is defined
-
+    from app.agent.base import BaseAgent
 
 class BrowserContextHelper:
     def __init__(self, agent: "BaseAgent"):
@@ -48,7 +47,7 @@ class BrowserContextHelper:
         """Gets browser state and formats the browser prompt."""
         browser_state = await self.get_browser_state()
         url_info, tabs_info, content_above_info, content_below_info = "", "", "", ""
-        results_info = ""  # Or get from agent if needed elsewhere
+        results_info = ""
 
         if browser_state and not browser_state.get("error"):
             url_info = f"\n   URL: {browser_state.get('url', 'N/A')}\n   Title: {browser_state.get('title', 'N/A')}"
@@ -68,7 +67,7 @@ class BrowserContextHelper:
                     base64_image=self._current_base64_image,
                 )
                 self.agent.memory.add_message(image_message)
-                self._current_base64_image = None  # Consume the image after adding
+                self._current_base64_image = None
 
         return NEXT_STEP_PROMPT.format(
             url_placeholder=url_info,
@@ -87,29 +86,20 @@ class BrowserContextHelper:
 class BrowserAgent(ToolCallAgent):
     """
     A browser agent that uses the browser_use library to control a browser.
-
-    This agent can navigate web pages, interact with elements, fill forms,
-    extract content, and perform other browser-based actions to accomplish tasks.
     """
 
     name: str = "browser"
     description: str = "A browser agent that can control a browser to accomplish tasks"
-
     system_prompt: str = SYSTEM_PROMPT
     next_step_prompt: str = NEXT_STEP_PROMPT
-
     max_observe: int = 10000
     max_steps: int = 20
 
-    # Configure the available tools
     available_tools: ToolCollection = Field(
         default_factory=lambda: ToolCollection(BrowserUseTool(), Terminate())
     )
-
-    # Use Auto for tool choice to allow both tool usage and free-form responses
     tool_choices: ToolChoice = ToolChoice.AUTO
     special_tool_names: list[str] = Field(default_factory=lambda: [Terminate().name])
-
     browser_context_helper: Optional[BrowserContextHelper] = None
 
     @model_validator(mode="after")
@@ -118,12 +108,28 @@ class BrowserAgent(ToolCallAgent):
         return self
 
     async def think(self) -> bool:
-        """Process current state and decide next actions using tools, with browser state info added"""
+        """Process current state and decide next actions with loop prevention."""
+
+        # --- ตรวจสอบสถานะว่าจบงานแล้วหรือยัง ---
+        if self.state == AgentState.FINISHED:
+            return False
+
+        # --- ตรวจสอบอาการติดลูป (ตอบซ้ำ) ---
+        if self.is_stuck():
+            self.handle_stuck_state()
+            self.state = AgentState.FINISHED
+            logger.warning(f"⚠️ {self.name} detected stuck state. Terminating to save tokens.")
+            return False
+
+        # ดึงสถานะ Browser และสร้าง Prompt สำหรับขั้นตอนถัดไป
         self.next_step_prompt = (
             await self.browser_context_helper.format_next_step_prompt()
         )
+
         return await super().think()
 
     async def cleanup(self):
         """Clean up browser agent resources by calling parent cleanup."""
-        await self.browser_context_helper.cleanup_browser()
+        if self.browser_context_helper:
+            await self.browser_context_helper.cleanup_browser()
+        logger.info(f"✨ Cleanup complete for agent '{self.name}'. Browser instance closed.")
